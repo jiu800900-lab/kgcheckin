@@ -1,11 +1,31 @@
 name: 签到
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: 忽略当天成功记录，强制执行签到
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/签到.yml'
   schedule:
+    # 北京时间 01:10；其余为错峰补签，当天成功后自动跳过。
     - cron: '10 17 * * *'
+    - cron: '37 19 * * *'
+    - cron: '47 22 * * *'
+    - cron: '23 2 * * *'
+
+concurrency:
+  group: kgcheckin-daily
+  cancel-in-progress: false
+
 permissions:
   contents: read
   actions: write
+
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -13,13 +33,42 @@ jobs:
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
+
+      - name: 计算北京时间日期
+        id: day
+        run: echo "date=$(TZ=Asia/Shanghai date +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: 查询当天成功记录
+        id: daily
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .run-state
+          key: kgcheckin-success-v1-${{ steps.day.outputs.date }}
+
+      - name: 判断是否需要签到
+        id: decide
+        env:
+          FORCE_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
+          CACHE_HIT: ${{ steps.daily.outputs.cache-hit }}
+        run: |
+          if [ "$FORCE_RUN" = 'true' ] || [ "$CACHE_HIT" != 'true' ]; then
+            echo 'should_run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'should_run=false' >> "$GITHUB_OUTPUT"
+            echo '::notice::今天已成功执行签到，跳过本次备用任务。'
+          fi
+
       - name: 创建 Node 环境
+        if: steps.decide.outputs.should_run == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: 'npm'
           cache-dependency-path: ./api/package-lock.json
+
       - name: 缓存依赖
+        if: steps.decide.outputs.should_run == 'true'
         id: cache-npm
         uses: actions/cache@v4
         with:
@@ -27,10 +76,14 @@ jobs:
           key: ${{ runner.os }}-node-${{ hashFiles('./api/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-node-
+
       - name: 安装依赖
         run: npm run install
-        if: ${{ steps.cache-npm.outputs.cache-hit != 'true' }}
+        if: steps.decide.outputs.should_run == 'true' && steps.cache-npm.outputs.cache-hit != 'true'
+
       - name: 执行签到
+        id: checkin
+        if: steps.decide.outputs.should_run == 'true'
         run: npm run main
         env:
           USERINFO: ${{ secrets.USERINFO }}
@@ -55,3 +108,33 @@ jobs:
           MAIL_USER: ${{ secrets.MAIL_USER }}
           MAIL_PASS: ${{ secrets.MAIL_PASS }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
+
+      - name: 写入当天成功记录
+        if: success() && steps.checkin.outcome == 'success'
+        run: |
+          mkdir -p .run-state
+          TZ=Asia/Shanghai date -Iseconds > .run-state/done
+
+      - name: 保存当天成功记录
+        if: success() && steps.checkin.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .run-state
+          key: kgcheckin-success-v1-${{ steps.day.outputs.date }}
+
+      - name: 输出运行摘要
+        if: always()
+        env:
+          CHECKIN_DAY: ${{ steps.day.outputs.date }}
+          TRIGGER: ${{ github.event_name }}
+          CHECKIN_OUTCOME: ${{ steps.checkin.outcome }}
+          RUN_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo '### 酷狗签到运行结果'
+            echo "- 北京日期：$CHECKIN_DAY"
+            echo "- 触发方式：$TRIGGER"
+            echo "- 签到步骤：$CHECKIN_OUTCOME"
+            echo "- 任务状态：$RUN_STATUS"
+          } >> "$GITHUB_STEP_SUMMARY"
