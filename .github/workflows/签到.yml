@@ -93,8 +93,6 @@ jobs:
           WECOM_BOT_KEY: ${{ secrets.WECOM_BOT_KEY }}
           DINGTALK_BOT_KEY: ${{ secrets.DINGTALK_BOT_KEY }}
           DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
-          # 配置钉钉后停用飞书；尚未配置钉钉时保留原通知。
-          FEISHU_BOT_KEY: ${{ secrets.DINGTALK_BOT_KEY == '' && secrets.FEISHU_BOT_KEY || '' }}
           YUNHU_BOT_KEY: ${{ secrets.YUNHU_BOT_KEY }}
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
